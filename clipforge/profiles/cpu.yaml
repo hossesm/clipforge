@@ -1,6 +1,24 @@
-# No GPU (or a weak one). Slow but works everywhere. Expect ~0.5-1x realtime.
-asr: {model: small, device: cpu, compute_type: int8}
-llm: {model: "qwen3.5:4b", num_ctx: 8192, window_seconds: 180}
-vision: {enabled: false}
-audio: {events: true, device: cpu}
-render: {video_codec: libx264, preset: veryfast}
+# No GPU. Tuned for 10+ hour videos on an ordinary 6-16 core CPU with 16 GB+ RAM.
+# Expect a 10 h stream to take roughly 3-6 hours: start it and let it run overnight.
+# It is resumable: if you stop it, run the same command again and it continues.
+asr:
+  model: large-v3-turbo      # best multilingual quality per CPU-second; use "small" for ~2x speed (English)
+  device: cpu
+  compute_type: int8
+  beam_size: 1               # greedy decoding: ~2x faster, tiny accuracy loss
+llm:
+  model: "qwen3.5:4b"
+  num_ctx: 8192
+  window_seconds: 300        # fewer, larger windows = fewer slow prompt prefills
+  overlap_seconds: 40
+  window_fraction: 0.35      # pre-scan: LLM reads only the most promising 35 % (+1 per 30 min)
+vision:
+  enabled: false             # image understanding on CPU costs ~1 min per clip
+audio:
+  events: true
+  device: cpu
+  events_window_seconds: 10  # the model pads to 10 s anyway, so use all of it
+  events_hop_seconds: 5
+render:
+  video_codec: libx264
+  preset: veryfast

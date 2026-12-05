@@ -40,6 +40,27 @@ fused score = weighted LLM + vision + audio events + loudness + chat
 - Tested with a synthetic 10-hour video: every planted moment was found, analysis overhead outside the
   models took ~1.5 min and rendering ~1 min.
 
+### No GPU?
+
+It works on CPU alone; it's just slower, so treat a 10-hour stream as an overnight job.
+The `cpu` profile does a cheap **pre-scan** first: every transcript window is ranked by loudness spikes,
+laughter/screams, chat bursts and text cues ("haha", "no way", "!", "important", Persian reactions …),
+and the LLM only reads the best 35 % plus at least one window per 30 minutes. In testing this kept every
+planted highlight while cutting LLM work by ~65 %.
+
+Rough estimates for a 10-hour stream on a modern 8-core CPU with 16 GB RAM (not measured on real models yet):
+
+| Stage | `cpu` | `cpu-fast` |
+|---|---|---|
+| Transcription | 3–5 h | 1–1.5 h |
+| Sound events | ~30 min | ~20 min |
+| LLM | ~45 min | ~20 min |
+| Render | ~5 min | ~5 min |
+
+Close other heavy apps; Ollama and Whisper share the CPU. Runs are resumable, so you can stop and continue.
+
+### With a GPU
+
 Estimated time for a 10-hour stream on an RTX 4090 (mostly model time): transcription 5–10 min,
 sound events 3–5 min, LLM pass ~30 min with `qwen3.5:9b` or ~60 min with `qwen3.5:27b`,
 visual check 5–10 min, rendering 1–3 min. You can start it and let it run.
@@ -100,9 +121,12 @@ Output lands in `runs/<video>/out/`: `highlights.mp4`, `clips/01-funny-….mp4`,
 
 ### Profiles
 
+If you don't pass `-p`, the profile is picked automatically (NVIDIA VRAM tier, Apple Silicon, or CPU).
+
 | Profile | Hardware | ASR | LLM / vision |
 |---|---|---|---|
-| `cpu` | no GPU | whisper small int8 | qwen3.5:4b, vision off |
+| `cpu` | no GPU (default when none found) | large-v3-turbo int8, greedy | qwen3.5:4b on the top 35 % of windows, vision off |
+| `cpu-fast` | no GPU, speed first | whisper small int8 | qwen3.5:2b on the top 25 %, vision off |
 | `gpu-8gb` | RTX 3060 Ti / 4060 | large-v3-turbo int8 | qwen3.5:9b |
 | `gpu-12gb` | RTX 3060 12GB / 4070 / 4080 | large-v3-turbo fp16 | qwen3.5:9b |
 | `gpu-24gb` | RTX 3090 / 4090 / 5090 | large-v3 fp16 | qwen3.5:27b, 6 frames, 60 candidates |

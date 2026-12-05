@@ -142,7 +142,7 @@ def _analyze(run: Run, source: str, cfg: Config, chat_file, force, prog, cookies
                 ck.unlink(missing_ok=True)
             moments = cached(run.p(key), lambda: analyze.find_moments(
                 sentences, cfg.llm, cfg.fusion, meta["title"], fusion.HOP, ev_tags, chat_c, prog,
-                checkpoint=ck), force="llm" in force)
+                checkpoint=ck, signal=fusion.combined_signal(tl, cfg.fusion)), force="llm" in force)
     hours = dur / 3600
     sig = fusion.signal_candidates(tl, cfg.fusion, dur, max_n=int(60 + 15 * hours))
 

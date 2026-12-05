@@ -104,3 +104,20 @@ def test_auto_target():
     s = fusion.resolve_auto(SelectConfig(), 10 * 3600)
     assert s.target_duration == 540 and s.max_clips == 27
     assert fusion.resolve_auto(SelectConfig(), 600).target_duration == 180
+
+
+def test_prescan_keeps_cued_windows_and_coverage():
+    sents = []
+    for i in range(2400):  # 4 h of 6 s sentences
+        text = "plain filler words here"
+        if i % 300 == 150:
+            text = "haha no way, that is insane!"
+        sents.append({"i": i, "start": i * 6.0, "end": i * 6.0 + 4, "text": text})
+    wins = analyze.windows(sents, 300, 40)
+    keep = analyze.rank_windows(wins, sents, 0.5, None, 0.2)
+    assert len(keep) <= round(len(wins) * 0.2) + 1
+    cued = {wi for wi, (a, b) in enumerate(wins) if any(i % 300 == 150 for i in range(a, b + 1))}
+    assert cued <= set(keep)
+    # at least one window from every 30-minute bucket
+    buckets = {int(sents[wins[k][0]]["start"] // 1800) for k in keep}
+    assert buckets == set(range(8))

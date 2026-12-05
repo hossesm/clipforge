@@ -83,6 +83,8 @@ def cmd_doctor(a) -> None:
         ok &= bool(shutil.which(b))
     print(f"{'CUDA':<10} {'yes (faster-whisper)' if has_cuda() else 'no'}")
     print(f"{'torch':<10} {torch_device()}")
+    from .config import detect_profile
+    print(f"{'profile':<10} {a.profile or detect_profile()}{'' if a.profile else ' (auto-detected)'}")
     cfg = load_config(a.profile)
     o = Ollama(cfg.llm.host)
     if o.available():

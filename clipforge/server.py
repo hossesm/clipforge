@@ -12,7 +12,7 @@ from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 
 from . import pipeline
-from .config import list_profiles, load_config
+from .config import detect_profile, list_profiles, load_config
 from .utils import load_json, log
 
 STATIC = Path(__file__).parent / "static"
@@ -58,7 +58,7 @@ def create_app(work_dir: Path) -> FastAPI:
 
     @app.get("/api/profiles")
     def profiles():
-        return {"profiles": list_profiles()}
+        return {"profiles": list_profiles(), "detected": detect_profile()}
 
     @app.get("/api/runs")
     def runs():

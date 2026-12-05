@@ -38,17 +38,23 @@ def _span_stat(curve: np.ndarray | None, t0: float, t1: float) -> float | None:
 
 
 # ---------------------------------------------------------------- candidates from signal peaks
-def signal_candidates(tl: dict[str, np.ndarray], fusion: FusionConfig, duration: float,
-                      max_n: int = 60, min_sep: float = 30.0, thr: float = 0.45) -> list[dict]:
-    """Moments the transcript may miss (silent gameplay, music, pure reactions)."""
+def combined_signal(tl: dict[str, np.ndarray], fusion: FusionConfig) -> np.ndarray | None:
     parts, ws = [], []
     for key, w in (("events", fusion.w_audio_events), ("loud", fusion.w_loudness), ("chat", fusion.w_chat)):
         if tl.get(key) is not None:
             parts.append(tl[key])
             ws.append(w)
     if not parts:
+        return None
+    return sum(p * w for p, w in zip(parts, ws)) / sum(ws)
+
+
+def signal_candidates(tl: dict[str, np.ndarray], fusion: FusionConfig, duration: float,
+                      max_n: int = 60, min_sep: float = 30.0, thr: float = 0.45) -> list[dict]:
+    """Moments the transcript may miss (silent gameplay, music, pure reactions)."""
+    comb = combined_signal(tl, fusion)
+    if comb is None:
         return []
-    comb = sum(p * w for p, w in zip(parts, ws)) / sum(ws)
     k = np.ones(int(4 / HOP)) / int(4 / HOP)
     comb = np.convolve(comb, k, mode="same")
     order = np.argsort(-comb)

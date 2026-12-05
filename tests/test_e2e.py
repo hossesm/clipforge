@@ -38,7 +38,7 @@ def video():
 def test_full_pipeline(video, tmp_path, monkeypatch):
     monkeypatch.setattr(transcribe, "transcribe", fake_transcribe)
     srv, url = start()
-    cfg = load_config(None, None, {
+    cfg = load_config("gpu-12gb", None, {
         "work_dir": str(tmp_path), "llm": {"host": url, "model": "fake"},
         "audio": {"events": False}, "select": {"target_duration": 60, "min_score": 0.2},
         "render": {"video_codec": "libx264", "preset": "ultrafast", "transition": "fade",

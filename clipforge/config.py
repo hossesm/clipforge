@@ -33,6 +33,7 @@ class LLMConfig:
     overlap_seconds: float = 45.0
     timeout: float = 600.0
     think: bool = False               # disable "thinking" for speed on reasoning models
+    window_fraction: float = 1.0      # <1: cheap pre-scan picks the most promising windows (CPU speed-up)
 
 
 @dataclass
@@ -149,9 +150,30 @@ def list_profiles() -> list[str]:
     return sorted(p.stem for p in PROFILE_DIR.glob("*.yaml"))
 
 
+def detect_profile() -> str:
+    """Pick a hardware profile automatically: NVIDIA VRAM tier, Apple Silicon, or CPU."""
+    import platform
+    import shutil
+    import subprocess
+
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        return "mac"
+    if shutil.which("nvidia-smi"):
+        try:
+            out = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+                                 capture_output=True, text=True, timeout=10).stdout
+            mb = max(int(x) for x in out.split() if x.strip().isdigit())
+            return "gpu-24gb" if mb >= 22000 else "gpu-12gb" if mb >= 11000 else "gpu-8gb"
+        except Exception:
+            pass
+    return "cpu"
+
+
 def load_config(profile: str | None = None, path: str | None = None,
                 overrides: dict[str, Any] | None = None) -> Config:
     cfg = Config()
+    if profile in (None, "", "auto"):
+        profile = detect_profile()
     if profile:
         p = PROFILE_DIR / f"{profile}.yaml"
         if not p.exists():

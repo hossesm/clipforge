@@ -1,6 +1,7 @@
 """LLM pass over the transcript: find candidate highlight moments window by window."""
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -92,10 +93,63 @@ def windows(sentences: list[dict], size: float, overlap: float) -> list[tuple[in
     return out
 
 
+CUE_RE = re.compile(
+    r"(ha(ha)+|lol|lmao|rofl|jaja|kkkk|xd|😂|🤣|💀|خخخ+|ههه+|"            # laughter
+    r"oh my god|omg|wtf|what the|no way|holy|let'?s go|insane|crazy|dude|bro|"  # reactions
+    r"یا خدا|وای|نه بابا|چی شد|عجب|"                                           # Persian reactions
+    r"important|secret|trick|the reason|how to|never|always|mistake|"         # informative hooks
+    r"مهم|نکته|راز|اشتباه)", re.I)
+
+
+def rank_windows(wins: list[tuple[int, int]], sentences: list[dict], hop: float,
+                 signal: np.ndarray | None, fraction: float) -> list[int]:
+    """Cheap pre-scan: score each transcript window from audio/chat signals and text cues,
+    then keep the best `fraction` of them (always at least one per ~30 min so quiet but
+    informative parts still get a look). Returns the indices to send to the LLM."""
+    if fraction >= 1.0 or len(wins) <= 3:
+        return list(range(len(wins)))
+    sig_s, txt_s = [], []
+    for a, b in wins:
+        t0, t1 = sentences[a]["start"], sentences[b]["end"]
+        if signal is not None and len(signal):
+            seg = signal[int(t0 / hop): int(t1 / hop) + 1]
+            sig_s.append(float(np.percentile(seg, 95)) if seg.size else 0.0)
+        else:
+            sig_s.append(0.0)
+        text = " ".join(x["text"] for x in sentences[a: b + 1])
+        n_words = max(1, len(text.split()))
+        cues = len(CUE_RE.findall(text)) + text.count("!") + 0.5 * text.count("?")
+        # dense, fast speech is usually more animated than slow filler
+        wps = n_words / max(1.0, t1 - t0)
+        txt_s.append(cues / n_words * 100 + wps)
+
+    def norm(v):
+        v = np.asarray(v, dtype=float)
+        rng = v.max() - v.min()
+        return (v - v.min()) / rng if rng > 0 else np.zeros_like(v)
+
+    score = 0.55 * norm(sig_s) + 0.45 * norm(txt_s)
+    k = max(1, int(round(len(wins) * fraction)))
+    chosen: set[int] = set()
+    # stratified floor: best window in every ~30-minute bucket
+    bucket_len = 1800.0
+    buckets: dict[int, list[int]] = {}
+    for i, (a, _) in enumerate(wins):
+        buckets.setdefault(int(sentences[a]["start"] // bucket_len), []).append(i)
+    for idx in buckets.values():
+        chosen.add(max(idx, key=lambda i: score[i]))
+    for i in np.argsort(-score):
+        if len(chosen) >= max(k, len(buckets)):
+            break
+        chosen.add(int(i))
+    return sorted(chosen)
+
+
 def find_moments(sentences: list[dict], cfg: LLMConfig, fusion: FusionConfig, title: str,
                  hop: float, tags: list[list[str]], chat: np.ndarray | None,
                  progress: ProgressFn = noop_progress,
-                 checkpoint: Path | None = None) -> list[dict[str, Any]]:
+                 checkpoint: Path | None = None,
+                 signal: np.ndarray | None = None) -> list[dict[str, Any]]:
     """`checkpoint` stores results per transcript window, so a 10-hour stream that is
     interrupted resumes where it stopped instead of re-asking the LLM everything."""
     if not sentences:
@@ -109,15 +163,20 @@ def find_moments(sentences: list[dict], cfg: LLMConfig, fusion: FusionConfig, ti
     cat_text = "\n".join(f"- {c}: {CATEGORY_HELP.get(c, c)}" for c in cats)
     schema = _schema(cats)
     wins = windows(sentences, cfg.window_seconds, cfg.overlap_seconds)
-    log.info("LLM: %d transcript windows with %s", len(wins), cfg.model)
+    keep = set(rank_windows(wins, sentences, hop, signal, cfg.window_fraction))
+    if len(keep) < len(wins):
+        log.info("Pre-scan: LLM reads %d of %d windows (%.0f %%)", len(keep), len(wins), 100 * len(keep) / len(wins))
+    log.info("LLM: %d transcript windows with %s", len(keep), cfg.model)
     moments: list[dict] = []
     t_start = time.time()
     n_new = 0
-    for wi, (a, b) in enumerate(wins):
+    order = [i for i in range(len(wins)) if i in keep]
+    for step, wi in enumerate(order):
+        a, b = wins[wi]
         key = f"{a}-{b}"
         if key in done:
             moments.extend(done[key])
-            progress("llm", (wi + 1) / len(wins), f"window {wi + 1}/{len(wins)} (cached)")
+            progress("llm", (step + 1) / len(order), f"window {step + 1}/{len(order)} (cached)")
             continue
         lines = []
         for s in sentences[a: b + 1]:
@@ -152,8 +211,8 @@ def find_moments(sentences: list[dict], cfg: LLMConfig, fusion: FusionConfig, ti
             save_json(checkpoint, done)
         n_new += 1
         rate = (time.time() - t_start) / n_new
-        eta = rate * (len(wins) - wi - 1)
-        progress("llm", (wi + 1) / len(wins), f"window {wi + 1}/{len(wins)}, ~{eta / 60:.0f} min left")
+        eta = rate * (len(order) - step - 1)
+        progress("llm", (step + 1) / len(order), f"window {step + 1}/{len(order)}, ~{eta / 60:.0f} min left")
     return dedupe(moments)
 
 

@@ -52,7 +52,7 @@ details summary{cursor:pointer;color:var(--mut);margin:12px 0 6px}
     <label>Video file path or URL</label>
     <input id="src" placeholder="C:\videos\stream.mp4 or https://youtube.com/...">
     <label>Hardware profile</label>
-    <select id="profile"><option value="">default (auto)</option></select>
+    <select id="profile"><option value="" id="autoopt">auto-detect</option></select>
     <label>Target reel length (minutes)</label>
     <input id="target" type="number" placeholder="auto (~1.5% of video, 3-20 min)" min="0" step="0.5">
     <label>Chat log file (optional)</label>
@@ -108,7 +108,7 @@ const fmt = t => { t = Math.max(0, t); const h = Math.floor(t/3600), m = Math.fl
 const api = (u, o={}) => fetch(u, {headers:{'Content-Type':'application/json'}, ...o}).then(r => { if(!r.ok) return r.text().then(t=>{throw new Error(t)}); return r.json(); });
 const esc = s => (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-async function loadProfiles(){ const p = await api('/api/profiles'); p.profiles.forEach(x => $('#profile').insertAdjacentHTML('beforeend', `<option>${x}</option>`)); }
+async function loadProfiles(){ const p = await api('/api/profiles'); $('#autoopt').textContent = 'auto-detect ('+p.detected+')'; p.profiles.forEach(x => $('#profile').insertAdjacentHTML('beforeend', `<option>${x}</option>`)); }
 async function loadRuns(){
   const r = await api('/api/runs');
   $('#runs').innerHTML = r.runs.map(x => `<div class="run ${x.id===RUN?'sel':''}" onclick="openRun('${x.id}')">${esc(x.title)}<small>${x.queued? 'queued: '+x.queued : (x.status.state||'')} ${x.status.stage? '· '+x.status.stage:''}</small></div>`).join('') || '<div class="muted">No runs yet</div>';

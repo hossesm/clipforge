@@ -1,0 +1,6 @@
+# No GPU, maximum speed (roughly 1.5-2.5 h for a 10 h stream). Best for English.
+asr: {model: small, device: cpu, compute_type: int8, beam_size: 1}
+llm: {model: "qwen3.5:2b", num_ctx: 8192, window_seconds: 300, overlap_seconds: 40, window_fraction: 0.25}
+vision: {enabled: false}
+audio: {events: true, device: cpu, events_window_seconds: 10, events_hop_seconds: 8}
+render: {video_codec: libx264, preset: veryfast}

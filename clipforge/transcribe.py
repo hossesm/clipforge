@@ -1,6 +1,7 @@
 """Speech-to-text with word timestamps (faster-whisper on CUDA/CPU, mlx-whisper on Apple)."""
 from __future__ import annotations
 
+import os
 import platform
 from pathlib import Path
 from typing import Any
@@ -114,7 +115,8 @@ def _load(backend: str, cfg: ASRConfig):
     if compute == "auto":
         compute = "float16" if device == "cuda" else "int8"
     log.info("ASR: faster-whisper %s on %s (%s)", cfg.model, device, compute)
-    model = WhisperModel(cfg.model, device=device, compute_type=compute)
+    model = WhisperModel(cfg.model, device=device, compute_type=compute,
+                         cpu_threads=(os.cpu_count() or 4) if device == "cpu" else 0)
     batched = BatchedInferencePipeline(model=model) if device == "cuda" else None
 
     def run_fw(x, language):
