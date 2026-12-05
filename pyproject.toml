@@ -11,7 +11,6 @@ dependencies = [
     "pyyaml>=6.0",
     "yt-dlp>=2025.1.1",
     "faster-whisper>=1.1.0",
-    "scenedetect[opencv-headless]>=0.6.4",
     "fastapi>=0.110",
     "uvicorn>=0.29",
 ]

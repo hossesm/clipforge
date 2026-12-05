@@ -54,7 +54,7 @@ details summary{cursor:pointer;color:var(--mut);margin:12px 0 6px}
     <label>Hardware profile</label>
     <select id="profile"><option value="">default (auto)</option></select>
     <label>Target reel length (minutes)</label>
-    <input id="target" type="number" value="8" min="0" step="0.5">
+    <input id="target" type="number" placeholder="auto (~1.5% of video, 3-20 min)" min="0" step="0.5">
     <label>Chat log file (optional)</label>
     <input id="chat" placeholder="twitch chat .json / .csv">
     <div style="margin-top:10px"><button class="pri" onclick="startRun()">Find highlights</button></div>

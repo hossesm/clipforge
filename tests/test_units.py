@@ -66,3 +66,41 @@ def test_config_profiles_and_overrides():
     set_dotted(d, "select.target_duration", "120")
     cfg = load_config("gpu-24gb", None, d)
     assert cfg.llm.model == "qwen3.5:27b" and cfg.select.target_duration == 120
+
+
+def test_chunked_transcription_resumes(tmp_path, monkeypatch):
+    import subprocess
+    import wave as wv
+
+    wav = tmp_path / "a.wav"
+    # 250 s: speech-like tone with a silent gap around 95 s (the boundary should land there)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "sine=f=200:d=250:sample_rate=16000", "-af",
+                    "volume='if(between(t,94,96),0,1)':eval=frame", "-ac", "1", "-c:a", "pcm_s16le", str(wav)],
+                   check=True)
+    monkeypatch.setattr(transcribe, "CHUNK_S", 100.0)
+    b = transcribe.chunk_bounds(str(wav), chunk_s=100.0, search_s=30.0)
+    assert len(b) == 2 and 94 <= b[0][1] <= 96   # no tiny tail chunk
+    calls = []
+
+    def fake_load(backend, cfg):
+        def eng(x, language):
+            calls.append(len(x))
+            return {"language": "en", "segments": [{"start": 1.0, "end": 2.0, "text": "hi.",
+                                                    "words": [{"start": 1.0, "end": 2.0, "word": " hi.", "p": 1}]}]}
+        return eng
+
+    monkeypatch.setattr(transcribe, "_load", fake_load)
+    from clipforge.config import ASRConfig
+    out = transcribe.transcribe(str(wav), ASRConfig(), 250, cache_dir=tmp_path / "ck")
+    assert len(calls) == 2
+    assert [round(s["start"]) for s in out["segments"]] == [1, round(b[1][0] + 1)]
+    # second run: everything comes from checkpoints
+    transcribe.transcribe(str(wav), ASRConfig(), 250, cache_dir=tmp_path / "ck")
+    assert len(calls) == 2
+
+
+def test_auto_target():
+    s = fusion.resolve_auto(SelectConfig(), 10 * 3600)
+    assert s.target_duration == 540 and s.max_clips == 27
+    assert fusion.resolve_auto(SelectConfig(), 600).target_duration == 180

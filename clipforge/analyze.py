@@ -1,13 +1,15 @@
 """LLM pass over the transcript: find candidate highlight moments window by window."""
 from __future__ import annotations
 
+import time
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from .config import FusionConfig, LLMConfig
 from .llm import Ollama
-from .utils import ProgressFn, fmt_ts, log, noop_progress
+from .utils import ProgressFn, fmt_ts, load_json, log, noop_progress, save_json
 
 CATEGORY_HELP = {
     "funny": "jokes, banter, comedic timing, someone cracking up, absurd fails",
@@ -92,9 +94,13 @@ def windows(sentences: list[dict], size: float, overlap: float) -> list[tuple[in
 
 def find_moments(sentences: list[dict], cfg: LLMConfig, fusion: FusionConfig, title: str,
                  hop: float, tags: list[list[str]], chat: np.ndarray | None,
-                 progress: ProgressFn = noop_progress) -> list[dict[str, Any]]:
+                 progress: ProgressFn = noop_progress,
+                 checkpoint: Path | None = None) -> list[dict[str, Any]]:
+    """`checkpoint` stores results per transcript window, so a 10-hour stream that is
+    interrupted resumes where it stopped instead of re-asking the LLM everything."""
     if not sentences:
         return []
+    done: dict[str, list] = load_json(checkpoint) if checkpoint and checkpoint.exists() else {}
     client = Ollama(cfg.host, cfg.timeout)
     if not client.available():
         raise RuntimeError(f"Ollama is not reachable at {cfg.host}. Start it with `ollama serve`.")
@@ -105,7 +111,14 @@ def find_moments(sentences: list[dict], cfg: LLMConfig, fusion: FusionConfig, ti
     wins = windows(sentences, cfg.window_seconds, cfg.overlap_seconds)
     log.info("LLM: %d transcript windows with %s", len(wins), cfg.model)
     moments: list[dict] = []
+    t_start = time.time()
+    n_new = 0
     for wi, (a, b) in enumerate(wins):
+        key = f"{a}-{b}"
+        if key in done:
+            moments.extend(done[key])
+            progress("llm", (wi + 1) / len(wins), f"window {wi + 1}/{len(wins)} (cached)")
+            continue
         lines = []
         for s in sentences[a: b + 1]:
             lines.append(f"[{s['i']}] ({fmt_ts(s['start'])}) {s['text']}{_cue(s['start'], s['end'], hop, tags, chat)}")
@@ -119,11 +132,12 @@ def find_moments(sentences: list[dict], cfg: LLMConfig, fusion: FusionConfig, ti
         except Exception as e:  # keep going; one bad window shouldn't kill a 6h job
             log.warning("Window %d skipped: %s", wi, e)
             continue
+        found = []
         for m in res.get("moments", []):
             s0, s1 = int(m["start_line"]), int(m["end_line"])
             s0 = min(max(s0, a), b)
             s1 = min(max(s1, s0), b)
-            moments.append({
+            found.append({
                 "start": sentences[s0]["start"], "end": sentences[s1]["end"],
                 "s0": s0, "s1": s1,
                 "category": m.get("category", "hype"),
@@ -132,7 +146,14 @@ def find_moments(sentences: list[dict], cfg: LLMConfig, fusion: FusionConfig, ti
                 "reason": (m.get("reason") or "").strip()[:300],
                 "source": "llm",
             })
-        progress("llm", (wi + 1) / len(wins), f"window {wi + 1}/{len(wins)}")
+        moments.extend(found)
+        done[key] = found
+        if checkpoint:
+            save_json(checkpoint, done)
+        n_new += 1
+        rate = (time.time() - t_start) / n_new
+        eta = rate * (len(wins) - wi - 1)
+        progress("llm", (wi + 1) / len(wins), f"window {wi + 1}/{len(wins)}, ~{eta / 60:.0f} min left")
     return dedupe(moments)
 
 

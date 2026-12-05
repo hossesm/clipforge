@@ -55,6 +55,11 @@ class AudioConfig:
 
 
 @dataclass
+class IngestConfig:
+    max_height: int = 1080            # download resolution cap for URLs (720 saves a lot of disk on 10 h VODs)
+
+
+@dataclass
 class ChatConfig:
     enabled: bool = True              # download/parse live chat replay when available
 
@@ -84,8 +89,8 @@ class FusionConfig:
 
 @dataclass
 class SelectConfig:
-    target_duration: float = 480.0    # seconds of final reel (0 = no limit)
-    max_clips: int = 25
+    target_duration: float = -1.0     # seconds of final reel; -1 = auto (~1.5 % of video, 3-20 min); 0 = no limit
+    max_clips: int = 0                # 0 = auto (target / 20 s)
     min_clip: float = 8.0
     max_clip: float = 90.0
     min_score: float = 0.35
@@ -112,6 +117,7 @@ class RenderConfig:
 @dataclass
 class Config:
     work_dir: str = "runs"
+    ingest: IngestConfig = field(default_factory=IngestConfig)
     asr: ASRConfig = field(default_factory=ASRConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)

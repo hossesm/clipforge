@@ -74,7 +74,8 @@ def _analyze(run: Run, source: str, cfg: Config, chat_file, force, prog, cookies
     prog("ingest", 0, "getting video")
     with timed("ingest"):
         meta = cached(run.p("source.json"),
-                      lambda: ingest.prepare_source(source, run.dir, chat_file, want_chat=cfg.chat.enabled,
+                      lambda: ingest.prepare_source(source, run.dir, chat_file, max_height=cfg.ingest.max_height,
+                                                    want_chat=cfg.chat.enabled,
                                                     cookies_from_browser=cookies),
                       force="ingest" in force or bool(chat_file))
     dur = meta["duration"]
@@ -89,8 +90,12 @@ def _analyze(run: Run, source: str, cfg: Config, chat_file, force, prog, cookies
     if wav:
         prog("transcribe", 0, "loading ASR model")
         with timed("transcribe"):
-            tr = cached(run.p("transcript.json"), lambda: transcribe.transcribe(wav, cfg.asr, dur, prog),
-                        force="transcribe" in force)
+            tp = run.p("transcript.json")
+            tr = load_json(tp) if tp.exists() and "transcribe" not in force else None
+            if not tr or tr.get("model") != cfg.asr.model:
+                tr = transcribe.transcribe(wav, cfg.asr, dur, prog, cache_dir=run.p("asr_chunks"))
+                tr["model"] = cfg.asr.model
+                save_json(tp, tr)
         sentences = transcribe.to_sentences(tr)
         save_json(run.p("sentences.json"), sentences)
         log.info("Transcript: %d sentences, language=%s", len(sentences), tr.get("language"))
@@ -119,14 +124,6 @@ def _analyze(run: Run, source: str, cfg: Config, chat_file, force, prog, cookies
         if msgs:
             chat_c = chatmod.chat_curve(msgs, dur, fusion.HOP)
 
-    # --- scenes ------------------------------------------------------------
-    cuts: list[float] = []
-    if cfg.scenes.enabled and meta["has_video"]:
-        prog("scenes", 0, "shot detection")
-        with timed("scene detection"):
-            cuts = cached(run.p("scenes.json"), lambda: scenes.detect_scenes(meta["video"], cfg.scenes),
-                          force="scenes" in force)
-
     tl = fusion.build_timeline(dur, loud, ev_curve if ev else None, chat_c)
     save_json(run.p("timeline.json"), {
         "hop": fusion.HOP,
@@ -140,14 +137,42 @@ def _analyze(run: Run, source: str, cfg: Config, chat_file, force, prog, cookies
         prog("llm", 0, f"reading transcript with {cfg.llm.model}")
         with timed("LLM moment finding"):
             key = f"llm_moments-{slugify(cfg.llm.model)}.json"
+            ck = run.p(key.replace("llm_moments", "llm_windows"))
+            if "llm" in force:
+                ck.unlink(missing_ok=True)
             moments = cached(run.p(key), lambda: analyze.find_moments(
-                sentences, cfg.llm, cfg.fusion, meta["title"], fusion.HOP, ev_tags, chat_c, prog),
-                force="llm" in force)
-    sig = fusion.signal_candidates(tl, cfg.fusion, dur)
+                sentences, cfg.llm, cfg.fusion, meta["title"], fusion.HOP, ev_tags, chat_c, prog,
+                checkpoint=ck), force="llm" in force)
+    hours = dur / 3600
+    sig = fusion.signal_candidates(tl, cfg.fusion, dur, max_n=int(60 + 15 * hours))
+
+    # --- auto sizing for long videos -----------------------------------------
+    fusion.resolve_auto(cfg.select, dur)
+    vis_n = int(min(150, max(cfg.vision.max_candidates, cfg.vision.max_candidates + 5 * hours,
+                             2 * cfg.select.max_clips)))
 
     # --- candidate list -----------------------------------------------------
+    raw = moments + sig
+    # --- scene cuts, only around the candidate edges (fast even for 10+ h) ---
+    cuts: list[float] = []
+    if cfg.scenes.enabled and meta["has_video"] and raw:
+        prog("scenes", 0, "shot cuts near candidates")
+        with timed("scene detection"):
+            pts = []
+            for c in raw:
+                s0, e0 = fusion.snap(c["start"] - cfg.select.pad_before, c["end"], sentences, [], dur, cfg.select)
+                pts += [s0, e0]
+            sc_path = run.p("scenes.json")
+            known = load_json(sc_path) if sc_path.exists() and "scenes" not in force else {"points": [], "cuts": []}
+            seen = set(round(p, 1) for p in known["points"])
+            todo = [p for p in pts if round(p, 1) not in seen]
+            new = scenes.detect_local(meta["video"], todo, cfg.scenes) if todo else []
+            known = {"points": known["points"] + todo, "cuts": sorted(set(known["cuts"]) | set(new))}
+            save_json(sc_path, known)
+            cuts = known["cuts"]
+
     cands = []
-    for i, c in enumerate(moments + sig):
+    for i, c in enumerate(raw):
         s, e = fusion.snap(c["start"] - cfg.select.pad_before, c["end"], sentences, cuts, dur, cfg.select)
         a, b = int(s / fusion.HOP), int(e / fusion.HOP) + 1
         tags = sorted({t for fr in ev_tags[a:b] for t in fr})
@@ -165,8 +190,10 @@ def _analyze(run: Run, source: str, cfg: Config, chat_file, force, prog, cookies
             vkey = f"vision-{slugify(cfg.vision.model or cfg.llm.model)}.json"
             vis_path = run.p(vkey)
             vis = load_json(vis_path) if vis_path.exists() and "vision" not in force else {}
-            todo = [c for c in cands if c["id"] not in vis]
+            top = sorted(cands, key=lambda c: -c["pre_score"])[:vis_n]
+            todo = [c for c in top if c["id"] not in vis]
             if todo:
+                cfg.vision.max_candidates = vis_n
                 vis.update(vision.score_candidates(meta["video"], todo, sentences, cfg.vision, cfg.llm,
                                                    cfg.fusion, run.p("frames"), prog))
                 save_json(vis_path, vis)
@@ -213,6 +240,7 @@ def reselect(run: Run, overrides: dict[str, Any]) -> dict:
         setattr(cfg.select, k, v)
     cands = load_json(run.p("candidates.json"))
     plan = run.plan()
+    fusion.resolve_auto(cfg.select, plan["duration"])
     plan["clips"] = fusion.select(cands, cfg.select)
     run.save_plan(plan)
     return plan

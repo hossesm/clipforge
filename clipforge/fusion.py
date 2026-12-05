@@ -151,6 +151,15 @@ def combine(comps: dict[str, tuple[float, float]], has_llm_track: bool, fusion: 
 
 
 # ---------------------------------------------------------------- selection
+def resolve_auto(sel: SelectConfig, duration: float) -> SelectConfig:
+    """target_duration < 0 -> ~1.5 % of the video (3-20 min); max_clips <= 0 -> target / 20 s."""
+    if sel.target_duration < 0:
+        sel.target_duration = float(min(1200, max(180, duration * 0.015)))
+    if sel.max_clips <= 0:
+        sel.max_clips = int(max(10, (sel.target_duration or duration * 0.015) / 20))
+    return sel
+
+
 def select(cands: list[dict], sel: SelectConfig) -> list[dict]:
     pool = sorted([c for c in cands if c["score"] >= sel.min_score], key=lambda c: -c["score"])
     chosen: list[dict] = []
@@ -170,12 +179,12 @@ def select(cands: list[dict], sel: SelectConfig) -> list[dict]:
                 k["merged"] = k.get("merged", []) + [c["id"]]
             continue
         dur = c["end"] - c["start"]
-        if sel.target_duration and total + dur > sel.target_duration * 1.05 and chosen:
+        if sel.target_duration > 0 and total + dur > sel.target_duration * 1.05 and chosen:
             continue
         chosen.append(dict(c))
         total += dur
         cat_count[c["category"]] = cat_count.get(c["category"], 0) + 1
-        if len(chosen) >= sel.max_clips:
+        if sel.max_clips > 0 and len(chosen) >= sel.max_clips:
             break
     if sel.chronological:
         chosen.sort(key=lambda c: c["start"])

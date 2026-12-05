@@ -40,6 +40,8 @@ def cmd_run(a) -> None:
         ov.setdefault("render", {})["burn_subtitles"] = True
     if a.no_vision:
         ov.setdefault("vision", {})["enabled"] = False
+    if a.max_height:
+        ov.setdefault("ingest", {})["max_height"] = a.max_height
     if a.language:
         ov.setdefault("asr", {})["language"] = a.language
     cfg = load_config(a.profile, a.config, ov)
@@ -111,7 +113,8 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("-p", "--profile", choices=list_profiles(), help="hardware profile")
     r.add_argument("-c", "--config", help="YAML config file")
     r.add_argument("--chat", help="chat log file (TwitchDownloader JSON, chat-downloader JSON, CSV)")
-    r.add_argument("-t", "--target", type=float, help="target reel length in minutes")
+    r.add_argument("-t", "--target", type=float, help="target reel length in minutes (default: auto, ~1.5%% of the video)")
+    r.add_argument("--max-height", type=int, help="download resolution cap for URLs, e.g. 720")
     r.add_argument("--vertical", nargs="?", const="crop", choices=["crop", "blur"], help="9:16 output")
     r.add_argument("--subs", action="store_true", help="burn in captions")
     r.add_argument("--language", help="force spoken language code (e.g. en, fa)")

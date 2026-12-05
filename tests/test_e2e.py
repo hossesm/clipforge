@@ -18,7 +18,7 @@ LINES[5] = (30.0, "So here comes the joke everyone waited for!")
 LINES[10] = (60.0, "Oh no what was that, I scream loudly!")
 
 
-def fake_transcribe(wav, cfg, duration, progress):
+def fake_transcribe(wav, cfg, duration, progress, **kw):
     segs = []
     for t, text in LINES:
         ws = [{"start": t + k * 0.35, "end": t + k * 0.35 + 0.3, "word": " " + w, "p": 0.9}

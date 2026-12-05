@@ -13,7 +13,6 @@ video / URL ──► yt-dlp download (+ live-chat replay when available)
              └► 16 kHz audio ─► Whisper large-v3-turbo (word timestamps) ─► sentences
                               ├► loudness "excitement" curve (yelling, sudden noise)
                               └► AudioSet sound events (laughter, screams, cheering, explosions…)
-             └► PySceneDetect shot cuts
              └► chat message-rate + hype keywords (LUL, KEKW, 😂, "clip it"…)
 
 transcript windows (+ sound/chat cues) ─► local LLM (Qwen 3.5 via Ollama) ─► candidate moments
@@ -21,11 +20,30 @@ signal peaks with no speech (gameplay, pure reactions)                    ─►
 top candidates ─► frames ─► vision model (Qwen 3.5 is natively multimodal) ─► visual score
 
 fused score = weighted LLM + vision + audio events + loudness + chat
-            ─► snap cuts to sentence starts/ends and scene cuts (never mid-word)
+            ─► snap cuts to sentence starts/ends and nearby shot cuts (never mid-word)
             ─► pick the best set for your target length (diversity across categories)
             ─► ffmpeg: frame-accurate clips, loudness-normalised, optional captions,
                title cards, 9:16 vertical, xfade transitions ─► highlights.mp4 + clips/
 ```
+
+### Built for very long streams (10+ hours)
+
+- **Bounded memory:** audio is processed in 10-minute pieces, so a 10-hour VOD peaks at ~200 MB of RAM
+  for the analysis itself (plus whatever the models need).
+- **Resumable:** transcription is checkpointed every 30 minutes of audio and the LLM pass after every
+  transcript window. If your PC crashes or you stop it at hour 7, run the same command again and it
+  continues where it stopped.
+- **No full-video decode:** shot cuts are only searched in short regions around candidate clip edges,
+  so the video itself is barely decoded (only audio is read end to end).
+- **Scales with length:** reel length defaults to ~1.5 % of the video (3–20 min; a 10-hour stream gives
+  ~9 min), and the number of signal candidates and visually checked clips grows with duration.
+- Tested with a synthetic 10-hour video: every planted moment was found, analysis overhead outside the
+  models took ~1.5 min and rendering ~1 min.
+
+Estimated time for a 10-hour stream on an RTX 4090 (mostly model time): transcription 5–10 min,
+sound events 3–5 min, LLM pass ~30 min with `qwen3.5:9b` or ~60 min with `qwen3.5:27b`,
+visual check 5–10 min, rendering 1–3 min. You can start it and let it run.
+For URLs, `--max-height 720` cuts the download of a 10-hour VOD roughly in half.
 
 Every stage is cached in `runs/<video>/`, so changing the reel length, re-trimming clips or switching
 the LLM doesn't redo transcription.
@@ -38,7 +56,7 @@ the LLM doesn't redo transcription.
 | Moment finding | `qwen3.5:9b` via Ollama (`qwen3.5:27b` on 24 GB GPUs) | Strong multilingual reasoning, 256K context, structured JSON output |
 | Visual check | same Qwen 3.5 model (it accepts images); `qwen3-vl:8b` optional | One model in VRAM instead of two |
 | Sound events | `MIT/ast-finetuned-audioset` (Audio Spectrogram Transformer) | Detects laughter, screams, cheering, crying, gunshots, explosions… |
-| Shot cuts | PySceneDetect ContentDetector | Clean visual cut points |
+| Shot cuts | ffmpeg scene score, only near clip edges | Clean visual cut points without decoding hours of video |
 
 All are swappable in config (see *Configuration*).
 
@@ -72,6 +90,7 @@ clipforge ui
 clipforge run "https://www.youtube.com/watch?v=..." -p gpu-12gb -t 8
 clipforge run D:\streams\vod.mp4 -p gpu-24gb -t 10 --subs
 clipforge run vod.mp4 --chat chat.json --vertical blur -t 1   # 60 s Shorts/TikTok cut
+clipforge run "https://www.twitch.tv/videos/..." --max-height 720  # 10 h VOD, smaller download
 clipforge run vod.mp4 --review                                # analyse, then open the UI to edit
 clipforge render runs/vod-1a2b3c4d --set render.transition=none
 ```
@@ -89,7 +108,6 @@ Output lands in `runs/<video>/out/`: `highlights.mp4`, `clips/01-funny-….mp4`,
 | `gpu-24gb` | RTX 3090 / 4090 / 5090 | large-v3 fp16 | qwen3.5:27b, 6 frames, 60 candidates |
 | `mac` | Apple Silicon 16 GB+ | mlx whisper-large-v3-turbo | qwen3.5:9b-mlx |
 
-Rough speed on a 4090 with `gpu-24gb`: a 3-hour stream takes ~15–25 minutes end to end.
 
 ### Chat (big signal for streams)
 

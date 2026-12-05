@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import platform
+from pathlib import Path
 from typing import Any
 
 from .config import ASRConfig
-from .utils import ProgressFn, has_cuda, log, noop_progress
+from .utils import ProgressFn, has_cuda, log, noop_progress, slugify
 
 SENT_END = (".", "!", "?", "…", "。", "！", "？", "؟")
 
@@ -22,15 +23,88 @@ def _pick_backend(cfg: ASRConfig) -> str:
     return "faster-whisper"
 
 
+CHUNK_S = 1800.0  # 30-minute chunks: each one is checkpointed to disk
+
+
+def chunk_bounds(wav: str, chunk_s: float | None = None, search_s: float = 30.0) -> list[tuple[float, float]]:
+    """Split the audio into ~chunk_s pieces, moving each boundary to the quietest
+    0.25 s inside the last `search_s` seconds so we don't cut through a word."""
+    import numpy as np
+
+    from .audio import read_wav, wav_info
+
+    chunk_s = chunk_s or CHUNK_S
+    sr, total = wav_info(wav)
+    dur = total / sr
+    cuts = [0.0]
+    t = chunk_s
+    while t < dur - 60:
+        x, _ = read_wav(wav, t - search_s, search_s)
+        n = int(0.25 * sr)
+        f = len(x) // n
+        if f:
+            e = (x[: f * n].reshape(f, n) ** 2).mean(axis=1)
+            t = t - search_s + float(np.argmin(e)) * 0.25 + 0.125
+        cuts.append(t)
+        t += chunk_s
+    cuts.append(dur)
+    return list(zip(cuts[:-1], cuts[1:]))
+
+
 def transcribe(wav: str, cfg: ASRConfig, duration: float,
-               progress: ProgressFn = noop_progress) -> dict[str, Any]:
+               progress: ProgressFn = noop_progress, cache_dir: Path | None = None) -> dict[str, Any]:
+    """Transcribe in checkpointed chunks. If the process dies at hour 7 of a 10 h
+    stream, the next run resumes from the last finished chunk."""
+    from .audio import read_wav
+    from .utils import load_json, save_json
+
     backend = _pick_backend(cfg)
+    bounds = chunk_bounds(wav)
+    log.info("ASR: %d chunk(s) of up to %.0f min (%s)", len(bounds), CHUNK_S / 60, backend)
+    engine = None
+    segs: list[dict] = []
+    language = cfg.language
+    for k, (t0, t1) in enumerate(bounds):
+        ck = cache_dir / f"{slugify(cfg.model)}_{k:03d}_{int(t0)}.json" if cache_dir else None
+        if ck and ck.exists():
+            part = load_json(ck)
+        else:
+            if engine is None:
+                engine = _load(backend, cfg)
+            x, _ = read_wav(wav, t0, t1 - t0)
+            part = engine(x, language)
+            # shift to absolute time
+            for sg in part["segments"]:
+                sg["start"] += t0
+                sg["end"] += t0
+                for w in sg["words"]:
+                    w["start"] += t0
+                    w["end"] += t0
+            if ck:
+                save_json(ck, part)
+        language = language or part.get("language")   # lock language after the first chunk
+        segs.extend(part["segments"])
+        progress("transcribe", (k + 1) / len(bounds), f"{t1 / 3600:.1f} h of {duration / 3600:.1f} h")
+    return {"language": language, "segments": segs}
+
+
+def _load(backend: str, cfg: ASRConfig):
     if backend == "mlx-whisper":
-        return _mlx(wav, cfg)
-    return _faster_whisper(wav, cfg, duration, progress)
+        import mlx_whisper
 
+        log.info("ASR: mlx-whisper %s", cfg.model)
 
-def _faster_whisper(wav: str, cfg: ASRConfig, duration: float, progress: ProgressFn) -> dict:
+        def run_mlx(x, language):
+            res = mlx_whisper.transcribe(x, path_or_hf_repo=cfg.model, word_timestamps=True,
+                                         language=language, condition_on_previous_text=False)
+            segs = []
+            for s in res["segments"]:
+                words = [{"start": w["start"], "end": w["end"], "word": w["word"],
+                          "p": round(w.get("probability", 1.0), 3)} for w in s.get("words", [])]
+                segs.append({"start": s["start"], "end": s["end"], "text": s["text"].strip(), "words": words})
+            return {"language": res.get("language"), "segments": segs}
+        return run_mlx
+
     from faster_whisper import BatchedInferencePipeline, WhisperModel
 
     device = cfg.device
@@ -41,35 +115,21 @@ def _faster_whisper(wav: str, cfg: ASRConfig, duration: float, progress: Progres
         compute = "float16" if device == "cuda" else "int8"
     log.info("ASR: faster-whisper %s on %s (%s)", cfg.model, device, compute)
     model = WhisperModel(cfg.model, device=device, compute_type=compute)
-    kwargs = dict(language=cfg.language, beam_size=cfg.beam_size, word_timestamps=True,
-                  vad_filter=cfg.vad_filter)
-    if device == "cuda":
-        # batched inference is several times faster on GPU
-        segments, info = BatchedInferencePipeline(model=model).transcribe(wav, batch_size=16, **kwargs)
-    else:
-        segments, info = model.transcribe(wav, condition_on_previous_text=False, **kwargs)
-    out = []
-    for seg in segments:
-        words = [{"start": w.start, "end": w.end, "word": w.word, "p": round(w.probability, 3)}
-                 for w in (seg.words or [])]
-        out.append({"start": seg.start, "end": seg.end, "text": seg.text.strip(), "words": words})
-        if duration:
-            progress("transcribe", min(1.0, seg.end / duration), f"{seg.end/60:.1f} min")
-    return {"language": info.language, "segments": out}
+    batched = BatchedInferencePipeline(model=model) if device == "cuda" else None
 
-
-def _mlx(wav: str, cfg: ASRConfig) -> dict:
-    import mlx_whisper
-
-    log.info("ASR: mlx-whisper %s", cfg.model)
-    res = mlx_whisper.transcribe(wav, path_or_hf_repo=cfg.model, word_timestamps=True,
-                                 language=cfg.language, condition_on_previous_text=False)
-    segs = []
-    for s in res["segments"]:
-        words = [{"start": w["start"], "end": w["end"], "word": w["word"],
-                  "p": round(w.get("probability", 1.0), 3)} for w in s.get("words", [])]
-        segs.append({"start": s["start"], "end": s["end"], "text": s["text"].strip(), "words": words})
-    return {"language": res.get("language"), "segments": segs}
+    def run_fw(x, language):
+        kw = dict(language=language, beam_size=cfg.beam_size, word_timestamps=True, vad_filter=cfg.vad_filter)
+        if batched:  # batched inference is several times faster on GPU
+            segments, info = batched.transcribe(x, batch_size=16, **kw)
+        else:
+            segments, info = model.transcribe(x, condition_on_previous_text=False, **kw)
+        out = []
+        for seg in segments:
+            words = [{"start": w.start, "end": w.end, "word": w.word, "p": round(w.probability, 3)}
+                     for w in (seg.words or [])]
+            out.append({"start": seg.start, "end": seg.end, "text": seg.text.strip(), "words": words})
+        return {"language": info.language, "segments": out}
+    return run_fw
 
 
 def to_sentences(transcript: dict, max_len: float = 20.0, pause: float = 1.2) -> list[dict]:

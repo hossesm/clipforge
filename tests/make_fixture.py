@@ -11,7 +11,7 @@ subprocess.run([
     "-f", "lavfi", "-i", f"testsrc2=s=640x360:r=30:d={dur}",
     "-f", "lavfi", "-i", f"sine=f=440:d={dur}:sample_rate=48000",
     "-filter_complex",
-    "[0:v]hue=h='if(lt(mod(t,30),15),0,120)'[v];[1:a]volume='" + vol + "':eval=frame[a]",
+    "[0:v]hue=h='if(lt(mod(t,30),15),0,120)',eq=brightness='if(lt(mod(t,30),15),0,-0.35)':eval=frame[v];[1:a]volume='" + vol + "':eval=frame[a]",
     "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", out,
 ], check=True)
 print(out)
