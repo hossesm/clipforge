@@ -1,0 +1,6 @@
+# Apple Silicon (M1-M4, 16 GB+ unified memory). Uses mlx-whisper + Ollama Metal.
+asr: {backend: mlx-whisper, model: "mlx-community/whisper-large-v3-turbo"}
+llm: {model: "qwen3.5:9b-mlx"}
+vision: {model: ""}               # reuse the LLM; or try "qwen3-vl:8b"
+audio: {device: mps}
+render: {video_codec: h264_videotoolbox}

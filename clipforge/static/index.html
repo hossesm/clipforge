@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipForge</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--line:#2a2f3a;--text:#e6e8ee;--mut:#8a91a0;--acc:#6aa9ff;--ok:#4cc38a;--warn:#f2b84b;--bad:#ef6b6b}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+button,input,select{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 9px}
+button{cursor:pointer}button:hover{border-color:var(--acc)}button.pri{background:var(--acc);color:#081120;border-color:var(--acc);font-weight:600}
+input[type=number]{width:84px}
+.app{display:grid;grid-template-columns:270px 1fr;height:100vh}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:14px;overflow:auto}
+main{overflow:auto;padding:14px 18px}
+h1{font-size:18px;margin:0 0 12px}h2{font-size:14px;margin:16px 0 8px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
+.form label{display:block;color:var(--mut);font-size:12px;margin:8px 0 3px}.form input,.form select{width:100%}
+.run{padding:8px;border-radius:6px;cursor:pointer;border:1px solid transparent;margin-bottom:4px}
+.run:hover{background:var(--panel2)}.run.sel{border-color:var(--acc);background:var(--panel2)}
+.run small{color:var(--mut);display:block}
+.top{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:16px}
+video{width:100%;background:#000;border-radius:8px;max-height:52vh}
+canvas{width:100%;height:90px;background:var(--panel);border-radius:8px;cursor:pointer;display:block;margin-top:8px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.bar .sp{flex:1}
+.status{padding:8px 10px;background:var(--panel);border-radius:8px;color:var(--mut)}
+.prog{height:6px;background:var(--panel2);border-radius:3px;overflow:hidden;margin-top:6px}.prog>div{height:100%;background:var(--acc);transition:width .4s}
+.clips{display:flex;flex-direction:column;gap:8px}
+.clip{display:grid;grid-template-columns:22px 26px 1fr auto;gap:10px;align-items:start;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px}
+.clip.off{opacity:.45}.clip.cur{border-color:var(--acc)}.clip.drag{opacity:.3}
+.handle{cursor:grab;color:var(--mut);user-select:none;font-size:18px;line-height:1}
+.clip .ttl{width:100%;font-weight:600;background:transparent;border-color:transparent;padding:2px 4px}
+.clip .ttl:hover,.clip .ttl:focus{border-color:var(--line)}
+.meta{color:var(--mut);font-size:12px;margin:3px 4px}
+.times{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.times button{padding:2px 7px;font-size:12px}
+.badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;background:#2b3445;margin-right:6px}
+.score{font-weight:700;font-size:18px;text-align:right}.score small{display:block;font-size:11px;color:var(--mut);font-weight:400}
+.cands{max-height:300px;overflow:auto;background:var(--panel);border-radius:8px;padding:6px}
+.cand{display:flex;gap:8px;align-items:center;padding:5px;border-bottom:1px solid var(--line);font-size:13px}.cand:last-child{border:0}
+.cand span.t{flex:1}
+.out a{color:var(--acc)}
+.muted{color:var(--mut)}.hide{display:none}
+details summary{cursor:pointer;color:var(--mut);margin:12px 0 6px}
+</style>
+</head>
+<body>
+<div class="app">
+<aside>
+  <h1>🎬 ClipForge</h1>
+  <div class="form">
+    <label>Video file path or URL</label>
+    <input id="src" placeholder="C:\videos\stream.mp4 or https://youtube.com/...">
+    <label>Hardware profile</label>
+    <select id="profile"><option value="">default (auto)</option></select>
+    <label>Target reel length (minutes)</label>
+    <input id="target" type="number" value="8" min="0" step="0.5">
+    <label>Chat log file (optional)</label>
+    <input id="chat" placeholder="twitch chat .json / .csv">
+    <div style="margin-top:10px"><button class="pri" onclick="startRun()">Find highlights</button></div>
+  </div>
+  <h2>Runs</h2>
+  <div id="runs"></div>
+</aside>
+<main>
+  <div id="empty" class="muted">Pick a run on the left or start a new one.</div>
+  <div id="view" class="hide">
+    <div class="status" id="status"></div>
+    <div class="top" style="margin-top:12px">
+      <div>
+        <video id="player" controls preload="metadata"></video>
+        <canvas id="tl" title="Signals: purple = audio events, green = chat, gray = loudness. Boxes = selected clips. Click to seek."></canvas>
+      </div>
+      <div>
+        <h2 style="margin-top:0">Selection</h2>
+        <div class="bar">
+          <label class="muted">Target min</label><input id="retarget" type="number" min="0" step="0.5">
+          <label class="muted">Min score</label><input id="minscore" type="number" min="0" max="1" step="0.05" value="0.35">
+          <button onclick="reselect()">Re-pick clips</button>
+        </div>
+        <h2>Export</h2>
+        <div class="bar">
+          <label class="muted">Transition</label>
+          <select id="transition"><option>none</option><option selected>fade</option><option>dissolve</option><option>fadeblack</option><option>wipeleft</option><option>slideleft</option><option>smoothleft</option><option>circleopen</option></select>
+          <label class="muted">Format</label>
+          <select id="vertical"><option value="">16:9 original</option><option value="crop">9:16 crop</option><option value="blur">9:16 blurred bg</option></select>
+        </div>
+        <div class="bar">
+          <label><input type="checkbox" id="subs"> burn captions</label>
+          <label><input type="checkbox" id="titles"> title cards</label>
+          <label><input type="checkbox" id="chrono" checked> chronological</label>
+        </div>
+        <div class="bar"><button onclick="save()">Save edits</button><button class="pri" onclick="render()">Render highlight reel</button>
+          <span class="muted" id="totaldur"></span></div>
+        <div class="out" id="out"></div>
+      </div>
+    </div>
+    <h2>Clips <span class="muted" style="text-transform:none;letter-spacing:0">(drag ☰ to reorder · edit titles · nudge start/end)</span></h2>
+    <div class="clips" id="clips"></div>
+    <details><summary>Other candidates (click + to add)</summary><div class="cands" id="cands"></div></details>
+  </div>
+</main>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+let RUN = null, DATA = null, CLIPS = [], stopAt = null, pollT = null, curIdx = -1;
+const fmt = t => { t = Math.max(0, t); const h = Math.floor(t/3600), m = Math.floor(t%3600/60), s = (t%60).toFixed(1).padStart(4,'0'); return (h? h+':'+String(m).padStart(2,'0') : m)+':'+s; };
+const api = (u, o={}) => fetch(u, {headers:{'Content-Type':'application/json'}, ...o}).then(r => { if(!r.ok) return r.text().then(t=>{throw new Error(t)}); return r.json(); });
+const esc = s => (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+async function loadProfiles(){ const p = await api('/api/profiles'); p.profiles.forEach(x => $('#profile').insertAdjacentHTML('beforeend', `<option>${x}</option>`)); }
+async function loadRuns(){
+  const r = await api('/api/runs');
+  $('#runs').innerHTML = r.runs.map(x => `<div class="run ${x.id===RUN?'sel':''}" onclick="openRun('${x.id}')">${esc(x.title)}<small>${x.queued? 'queued: '+x.queued : (x.status.state||'')} ${x.status.stage? '· '+x.status.stage:''}</small></div>`).join('') || '<div class="muted">No runs yet</div>';
+}
+async function startRun(){
+  const body = {source: $('#src').value, profile: $('#profile').value, target_minutes: parseFloat($('#target').value)||0, chat: $('#chat').value};
+  if(!body.source) return alert('Enter a file path or URL');
+  const r = await api('/api/runs', {method:'POST', body: JSON.stringify(body)});
+  await loadRuns(); openRun(r.id);
+}
+async function openRun(id){
+  RUN = id; location.hash = 'run='+id; $('#empty').classList.add('hide'); $('#view').classList.remove('hide');
+  await refresh(true); loadRuns();
+}
+async function refresh(first){
+  DATA = await api('/api/runs/'+RUN);
+  const st = DATA.status || {};
+  const running = DATA.queued || st.state === 'running' || st.state === 'queued';
+  $('#status').innerHTML = `<b>${esc(st.state||'')}</b> · ${esc(st.stage||'')} ${esc(st.message||'')}` + (running? `<div class="prog"><div style="width:${(st.progress||0)*100}%"></div></div>`:'');
+  if (st.state === 'error') $('#status').innerHTML += `<div style="color:var(--bad)">${esc(st.message)}</div>`;
+  if (DATA.plan && (first || !CLIPS.length || !running)) {
+    if (first || !CLIPS.length) {
+      CLIPS = DATA.plan.clips.map(c => ({...c}));
+      const p = $('#player'); if (!p.src.endsWith('/media/'+RUN+'/source')) p.src = '/media/'+RUN+'/source';
+      const r = DATA.plan.render || {};
+      $('#transition').value = r.transition || 'fade'; $('#vertical').value = r.vertical || '';
+      $('#subs').checked = !!r.burn_subtitles; $('#titles').checked = !!r.title_cards;
+      $('#retarget').value = ((DATA.plan.clips.reduce((a,c)=>a+c.end-c.start,0))/60).toFixed(1);
+      drawClips(); drawCands();
+    }
+  }
+  drawTimeline(); drawOut();
+  clearTimeout(pollT); if (running) pollT = setTimeout(() => refresh(false).then(() => { if(!(DATA.queued||DATA.status?.state==='running')) { CLIPS=[]; refresh(true); loadRuns(); } }), 1500);
+}
+function drawOut(){
+  const res = DATA.result; if (!res || !res.reel) { $('#out').innerHTML = ''; return; }
+  const rel = p => p.split(/[\\/]out[\\/]/).pop().replace(/\\/g,'/');
+  $('#out').innerHTML = `<h2>Output</h2><video controls src="/media/${RUN}/out/${rel(res.reel)}?t=${Date.now()}" style="max-height:30vh"></video>
+    <div class="muted">${esc(res.reel)}</div><details><summary>${res.clips.length} individual clips</summary>${res.clips.map(c=>`<div><a href="/media/${RUN}/out/${rel(c)}" target="_blank">${esc(c.split(/[\\/]/).pop())}</a></div>`).join('')}</details>`;
+}
+function drawClips(){
+  const tot = CLIPS.filter(c=>c.enabled!==false).reduce((a,c)=>a+c.end-c.start,0);
+  $('#totaldur').textContent = `${CLIPS.filter(c=>c.enabled!==false).length} clips · ${fmt(tot)}`;
+  $('#clips').innerHTML = CLIPS.map((c,i) => `
+  <div class="clip ${c.enabled===false?'off':''} ${i===curIdx?'cur':''}" draggable="true" data-i="${i}">
+    <div class="handle">☰</div>
+    <input type="checkbox" ${c.enabled!==false?'checked':''} onchange="CLIPS[${i}].enabled=this.checked;drawClips()">
+    <div>
+      <input class="ttl" value="${esc(c.title)}" onchange="CLIPS[${i}].title=this.value">
+      <div class="meta"><span class="badge">${esc(c.category)}</span>${esc(c.reason||'')} ${c.what_happens? '<br>👁 '+esc(c.what_happens):''} ${(c.audio_tags||[]).map(t=>'<span class="badge">🔊 '+t+'</span>').join('')}</div>
+      <div class="times">
+        <button onclick="play(${i})">▶ play</button>
+        <span class="muted">start</span><button onclick="nudge(${i},'start',-1)">−1</button><button onclick="nudge(${i},'start',-.25)">−¼</button><b>${fmt(c.start)}</b><button onclick="nudge(${i},'start',.25)">+¼</button><button onclick="nudge(${i},'start',1)">+1</button><button onclick="setNow(${i},'start')" title="set to player time">⤓ now</button>
+        <span class="muted" style="margin-left:8px">end</span><button onclick="nudge(${i},'end',-1)">−1</button><button onclick="nudge(${i},'end',-.25)">−¼</button><b>${fmt(c.end)}</b><button onclick="nudge(${i},'end',.25)">+¼</button><button onclick="nudge(${i},'end',1)">+1</button><button onclick="setNow(${i},'end')" title="set to player time">⤓ now</button>
+        <span class="muted">(${(c.end-c.start).toFixed(1)}s)</span>
+        <button onclick="CLIPS.splice(${i},1);drawClips();drawCands();drawTimeline()" title="remove">✕</button>
+      </div>
+    </div>
+    <div class="score">${(c.score*100).toFixed(0)}<small>${Object.entries(c.components||{}).map(([k,v])=>k+' '+(v*100).toFixed(0)).join('<br>')}</small></div>
+  </div>`).join('');
+  document.querySelectorAll('.clip').forEach(el => {
+    el.addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', el.dataset.i); el.classList.add('drag'); });
+    el.addEventListener('dragend', () => el.classList.remove('drag'));
+    el.addEventListener('dragover', e => e.preventDefault());
+    el.addEventListener('drop', e => { e.preventDefault(); const from = +e.dataTransfer.getData('text/plain'), to = +el.dataset.i;
+      const [m] = CLIPS.splice(from,1); CLIPS.splice(to,0,m); $('#chrono').checked = false; drawClips(); });
+  });
+  drawTimeline();
+}
+function drawCands(){
+  if (!DATA.candidates) return;
+  const chosen = new Set(CLIPS.map(c=>c.id));
+  $('#cands').innerHTML = DATA.candidates.filter(c=>!chosen.has(c.id)).slice(0,100).map(c =>
+    `<div class="cand"><button onclick="addCand('${c.id}')">+</button><button onclick="seek(${c.start})">▶</button><span class="t"><b>${esc(c.title)}</b> <span class="badge">${esc(c.category)}</span><span class="muted">${fmt(c.start)}–${fmt(c.end)} · ${esc(c.reason||'')}</span></span><b>${(c.score*100).toFixed(0)}</b></div>`).join('');
+}
+function addCand(id){ const c = DATA.candidates.find(x=>x.id===id); CLIPS.push({...c, enabled:true}); if($('#chrono').checked) CLIPS.sort((a,b)=>a.start-b.start); drawClips(); drawCands(); }
+function nudge(i,k,d){ const c = CLIPS[i]; c[k] = Math.max(0, +(c[k]+d).toFixed(2)); if(c.end-c.start<1) c[k] = k==='start'? c.end-1 : c.start+1; drawClips(); if(k==='start') seek(c.start); else seek(Math.max(c.start, c.end-3)); }
+function setNow(i,k){ CLIPS[i][k] = +$('#player').currentTime.toFixed(2); if(CLIPS[i].end<=CLIPS[i].start) CLIPS[i].end = CLIPS[i].start+5; drawClips(); }
+function seek(t){ const p=$('#player'); stopAt=null; p.currentTime=t; p.play(); }
+function play(i){ curIdx=i; const c=CLIPS[i], p=$('#player'); p.currentTime=c.start; stopAt=c.end; p.play(); drawClips(); }
+$('#player').addEventListener('timeupdate', () => { const p=$('#player'); if(stopAt!==null && p.currentTime>=stopAt){ p.pause(); stopAt=null; } drawTimeline(); });
+
+function drawTimeline(){
+  const cv=$('#tl'), dpr=devicePixelRatio||1; cv.width=cv.clientWidth*dpr; cv.height=cv.clientHeight*dpr;
+  const g=cv.getContext('2d'); g.scale(dpr,dpr); const W=cv.clientWidth, H=cv.clientHeight;
+  if(!DATA||!DATA.plan) return; const D=DATA.plan.duration, tl=DATA.timeline;
+  const curve=(arr,col)=>{ if(!arr) return; const step=tl.hop*tl.decimate; g.strokeStyle=col; g.beginPath(); arr.forEach((v,j)=>{const x=j*step/D*W, y=H-4-v*(H-8); j?g.lineTo(x,y):g.moveTo(x,y);}); g.stroke(); };
+  if(tl){ g.lineWidth=1; curve(tl.loud,'#5a6070'); curve(tl.events,'#b48cff'); curve(tl.chat,'#4cc38a'); }
+  (DATA.candidates||[]).forEach(c=>{ g.fillStyle='rgba(106,169,255,.12)'; g.fillRect(c.start/D*W,0,Math.max(1,(c.end-c.start)/D*W),H); });
+  CLIPS.forEach(c=>{ if(c.enabled===false) return; g.fillStyle='rgba(106,169,255,.45)'; g.fillRect(c.start/D*W,0,Math.max(2,(c.end-c.start)/D*W),H); });
+  const t=$('#player').currentTime||0; g.fillStyle='#fff'; g.fillRect(t/D*W,0,1.5,H);
+}
+$('#tl').addEventListener('click', e => { if(!DATA?.plan) return; const r=e.target.getBoundingClientRect(); seek((e.clientX-r.left)/r.width*DATA.plan.duration); });
+window.addEventListener('resize', drawTimeline);
+
+function renderOpts(){ return {transition:$('#transition').value, vertical:$('#vertical').value||false, burn_subtitles:$('#subs').checked, title_cards:$('#titles').checked}; }
+async function save(){
+  if($('#chrono').checked) CLIPS.sort((a,b)=>a.start-b.start);
+  CLIPS.forEach((c,i)=>c.order=i);
+  await api(`/api/runs/${RUN}/plan`, {method:'PUT', body: JSON.stringify({clips: CLIPS, render: renderOpts()})});
+  drawClips();
+}
+async function render(){ await save(); await api(`/api/runs/${RUN}/render`, {method:'POST', body: JSON.stringify(renderOpts())}); refresh(false); }
+async function reselect(){
+  const p = await api(`/api/runs/${RUN}/reselect`, {method:'POST', body: JSON.stringify({target_duration: (parseFloat($('#retarget').value)||0)*60, min_score: parseFloat($('#minscore').value)||0, chronological: $('#chrono').checked})});
+  CLIPS = p.clips.map(c=>({...c})); drawClips(); drawCands();
+}
+loadProfiles(); loadRuns(); setInterval(loadRuns, 5000);
+const h = location.hash.match(/run=([^&]+)/); if (h) openRun(decodeURIComponent(h[1]));
+</script>
+</body>
+</html>

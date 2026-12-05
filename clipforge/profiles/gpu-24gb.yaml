@@ -1,0 +1,5 @@
+# 24 GB+ NVIDIA (RTX 3090 / 4090 / 5090). Best quality.
+asr: {model: large-v3, device: cuda, compute_type: float16}
+llm: {model: "qwen3.5:27b", num_ctx: 32768, window_seconds: 360, overlap_seconds: 60}
+vision: {model: "", frames_per_clip: 6, max_candidates: 60}   # reuse qwen3.5:27b
+render: {video_codec: h264_nvenc}

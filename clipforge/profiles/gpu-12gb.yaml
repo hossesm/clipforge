@@ -1,0 +1,5 @@
+# 12-16 GB NVIDIA (RTX 3060 12GB / 4070 / 4070 Ti / 4080 / 5070)
+asr: {model: large-v3-turbo, device: cuda, compute_type: float16}
+llm: {model: "qwen3.5:9b", num_ctx: 16384}
+vision: {model: ""}               # reuse the LLM; or try "qwen3-vl:8b"
+render: {video_codec: h264_nvenc}

@@ -1,0 +1,6 @@
+# No GPU (or a weak one). Slow but works everywhere. Expect ~0.5-1x realtime.
+asr: {model: small, device: cpu, compute_type: int8}
+llm: {model: "qwen3.5:4b", num_ctx: 8192, window_seconds: 180}
+vision: {enabled: false}
+audio: {events: true, device: cpu}
+render: {video_codec: libx264, preset: veryfast}

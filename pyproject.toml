@@ -1,0 +1,37 @@
+[project]
+name = "clipforge"
+version = "0.1.0"
+description = "Fully offline AI highlight extractor for long videos, streams and VODs"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.26",
+    "requests>=2.31",
+    "pyyaml>=6.0",
+    "yt-dlp>=2025.1.1",
+    "faster-whisper>=1.1.0",
+    "scenedetect[opencv-headless]>=0.6.4",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+]
+
+[project.optional-dependencies]
+# Audio-event tagger (laughter, screams, applause, explosions...). Pulls in torch.
+audio = ["torch>=2.2", "transformers>=4.44", "soundfile>=0.12"]
+# Apple Silicon fast transcription
+mac = ["mlx-whisper>=0.4"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+clipforge = "clipforge.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["clipforge*"]
+
+[tool.setuptools.package-data]
+clipforge = ["static/*", "profiles/*.yaml"]

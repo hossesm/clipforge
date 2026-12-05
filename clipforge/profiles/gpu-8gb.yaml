@@ -1,0 +1,5 @@
+# 8 GB NVIDIA (RTX 3060 Ti / 4060 / 3070 ...)
+asr: {model: large-v3-turbo, device: cuda, compute_type: int8_float16}
+llm: {model: "qwen3.5:9b", num_ctx: 12288}
+vision: {max_candidates: 30}        # reuses qwen3.5:9b (it sees images too)
+render: {video_codec: h264_nvenc}
